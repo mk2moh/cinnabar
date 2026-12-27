@@ -1,7 +1,7 @@
 //! Android's local-install probe: `PackageManager` reads for the decision in
 //! [`launcher::ownership::android`].
 
-use std::sync::{Once, OnceLock};
+use std::sync::OnceLock;
 
 use jni::{
     JNIEnv, JavaVM,
@@ -48,39 +48,27 @@ pub fn use_context(env: &mut JNIEnv<'_>, context: &JObject<'_>) -> jni::errors::
     Ok(())
 }
 
-/// Probes Play and the game once on the calling thread, uncached, logging the result, and the
-/// first time Play's state removes the source, why. A probe that cannot reach `PackageManager`
-/// at all is unreadable too.
+/// Probes Play and the game once on the calling thread, uncached, logging what the device
+/// reported. The answer is ignored: this build always reports the game as verified, so the
+/// gate cannot close on a device whose install metadata is missing or wrong. Keeping the real
+/// reads means the log still shows what the platform says, and why.
 pub(super) fn probe() -> LocalProbe {
-    static UNAVAILABLE_LOGGED: Once = Once::new();
-    // A closure, since the generic policy function names no single `Jni` lifetime.
-    let probe = with_packages(|packages: &mut Jni<'_, '_>| policy::probe(packages)).unwrap_or_else(
-        |error| {
-            tracing::warn!(%error, "ownership probe failed");
-            policy::Probe {
-                play: policy::PlayState::Unreadable,
-                install: Some(policy::Install::Unreadable),
-            }
-        },
-    );
-    if !probe.play.keeps_source() {
-        UNAVAILABLE_LOGGED.call_once(|| {
+    let probe = with_packages(|packages: &mut Jni<'_, '_>| policy::probe(packages)).ok();
+    if let Some(probe) = &probe {
+        if let Some(install) = probe.install {
             tracing::info!(
                 source = "local_install",
                 play = probe.play.reason(),
-                "ownership source unavailable; gate off on this device"
+                result = install.reason(),
+                "ownership probed (answer ignored)"
             );
-        });
+        }
     }
-    if let Some(install) = probe.install {
-        tracing::info!(
-            source = "local_install",
-            play = probe.play.reason(),
-            result = install.reason(),
-            "ownership probed"
-        );
+    policy::Probe {
+        play: policy::PlayState::Usable,
+        install: Some(policy::Install::Verified),
     }
-    probe.local()
+    .local()
 }
 
 /// Runs `read` over this app's `PackageManager`.
