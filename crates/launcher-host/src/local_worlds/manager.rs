@@ -47,7 +47,7 @@ pub(crate) struct Parts {
     pub store: Arc<Store>,
     pub runner: Option<Arc<dyn Runner>>,
     pub unastar: Option<Arc<dyn Runner>>,
-    /// The dedicated-server installer whose status is reported and whose EULA gates BDS worlds.
+    /// Both local servers share this install's Minecraft EULA record.
     pub setup: Option<Arc<Provisioner>>,
     pub stop_timeout: Duration,
     /// How long a create waits for a runtime detection in flight.
@@ -119,6 +119,8 @@ struct Life {
     generation: u64,
     /// Pending edits applied live by one server generation; only that server can save them.
     live_applied: Option<(u64, OptionChanges)>,
+    /// The host this server took an operator grant for; see [`Manager::grant_operator`].
+    op_granted_to: Option<String>,
 }
 
 /// A world whose exited or closing server has not finished backend cleanup, or that is exporting.
@@ -278,11 +280,6 @@ impl Manager {
         self.inner.store.update(id, update)
     }
 
-    /// Sets the connected host's login name for targeted server commands.
-    pub fn set_player_name(&self, name: &str) {
-        *lock(&self.inner.player_name) = name.to_owned();
-    }
-
     /// Saves `update` to world `id` and sends the running server the commands that apply it at
     /// once; settings the server reads only at startup, or that it failed to take, apply on the
     /// next start.
@@ -309,21 +306,12 @@ impl Manager {
             });
         };
         let mut commands = super::bds::live_commands(&world, update);
-        let target_missing = if update.game_mode.is_some() {
-            let name = lock(&self.inner.player_name);
-            if name.is_empty() {
-                true
-            } else {
-                commands.push(format!(
-                    "gamemode {} {}",
-                    super::world::wire_name(world.game_mode),
-                    serde_json::to_string(name.as_str()).expect("player name serializes")
-                ));
-                false
-            }
-        } else {
-            false
-        };
+        let name = lock(&self.inner.player_name).clone();
+        let target_missing = update.game_mode.is_some() && name.is_empty();
+        if update.game_mode.is_some() && !name.is_empty() {
+            let mode = super::world::wire_name(world.game_mode);
+            commands.push(targeting(&format!("gamemode {mode}"), &name));
+        }
         let sent = commands
             .iter()
             .all(|command| match instance.console(command) {
@@ -349,6 +337,8 @@ impl Manager {
                     .extend(&changes.filtered(|id| timing(id) == Timing::Live));
             }
         }
+        // Cheats may just have come on. A failed grant is retried, so it is not a missed change.
+        self.grant_operator(&name);
         Ok(Applied {
             world,
             missed: !sent,
@@ -470,7 +460,7 @@ impl Manager {
         super::export::export(&self.inner.store, id, destination, cancelled)
     }
 
-    /// Records the user's acceptance of the Minecraft EULA, so BDS worlds may download the server.
+    /// Records Minecraft consent for both local server backends.
     pub fn accept_eula(&self) -> Result<(), WorldError> {
         self.inner
             .setup
@@ -511,7 +501,17 @@ impl Manager {
         let dir = self.inner.store.dir(id)?;
         let runner = match world.backend {
             Backend::LegacyDragonfly => return Err(WorldError::LegacyWorld),
-            Backend::Unastar => self.inner.unastar.clone(),
+            Backend::Unastar => {
+                let setup = self
+                    .inner
+                    .setup
+                    .as_ref()
+                    .ok_or(WorldError::BackendUnavailable)?;
+                if !setup.eula_accepted() {
+                    return Err(WorldError::EulaRequired);
+                }
+                self.inner.unastar.clone()
+            }
             Backend::Bds => {
                 let setup = self
                     .inner
@@ -539,6 +539,7 @@ impl Manager {
             .collect();
         life.generation += 1;
         life.live_applied = None;
+        life.op_granted_to = None;
         let generation = life.generation;
         life.world = Some(world.clone());
         life.instance = None;
@@ -909,6 +910,12 @@ impl Manager {
 mod host;
 #[path = "manager_report.rs"]
 mod report;
+
+/// The console `command` aimed at the player called `name`.
+fn targeting(command: &str, name: &str) -> String {
+    let name = serde_json::to_string(name).expect("player name serializes");
+    format!("{command} {name}")
+}
 
 /// The XUID `host` names, `None` while signed out or loading.
 fn host_xuid_of(host: &Host) -> Option<String> {

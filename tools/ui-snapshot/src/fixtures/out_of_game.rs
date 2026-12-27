@@ -219,8 +219,41 @@ pub(super) fn reset_settings() -> Fixture {
     ))
 }
 
-/// Play keyboard focus, joined Realm selection and leave confirmation.
+/// Two saved servers before and after the first avatar finishes downloading.
+fn server_avatars(loaded: bool) -> Fixture {
+    let mut view = menu();
+    view.screen = MenuScreen::Servers;
+    view.servers = ["Meadow", "Harbour"]
+        .into_iter()
+        .map(|name| launcher::menu::SavedServer {
+            name: name.into(),
+            address: format!("{}.invalid", name.to_lowercase()),
+            favorite: false,
+            last_joined_unix: 0,
+        })
+        .collect();
+    view.feeds.select_saved(0);
+    if loaded {
+        Arc::make_mut(&mut view.feeds.server_avatars)
+            .insert(view.servers[0].address.clone(), Some("meadow.png".into()));
+    }
+    Fixture::Menu(Box::new(view))
+}
+
+/// Saved servers, Play keyboard focus, joined Realm selection and leave confirmation.
 pub(super) const STATES: &[State] = &[
+    State {
+        name: "server-avatars-before",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || server_avatars(false),
+    },
+    State {
+        name: "server-avatars",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: || server_avatars(true),
+    },
     State {
         name: "play-worlds-keyboard-focus",
         size: SIZE,
@@ -443,6 +476,36 @@ pub(super) fn world_create(tab: usize) -> Fixture {
     Fixture::Menu(Box::new(view))
 }
 
+/// Shows a Create World tab with Rust BDS chosen as the server.
+fn world_create_unastar(tab: usize) -> Fixture {
+    let Fixture::Menu(mut view) = world_create(tab) else {
+        unreachable!("world_create is a menu fixture")
+    };
+    view.local.create.backend = bridge::Backend::Unastar;
+    Fixture::Menu(view)
+}
+
+/// Opens a saved Rust BDS world's Cheats tab with cheats on.
+fn world_edit_unastar_cheats() -> Fixture {
+    use launcher::local_worlds::{Event, Input, Tab, WorldsMenu, options::WorldOption};
+    let Fixture::Menu(mut view) = world_edit_advanced() else {
+        unreachable!()
+    };
+    let mut world = view.local.edited.take().expect("an edited world");
+    world.backend = bridge::Backend::Unastar;
+    let mut worlds = WorldsMenu::default();
+    let _ = worlds.apply(Event::Listed(vec![world]));
+    for input in [
+        Input::BeginEdit(0),
+        Input::SelectTab(Tab::Cheats),
+        Input::SetOption(WorldOption::ActivateCheats, 1),
+    ] {
+        let _ = worlds.update(input);
+    }
+    view.local = worlds.view();
+    Fixture::Menu(view)
+}
+
 /// Shows the preserved-save error without starting a server.
 pub(super) fn world_legacy_conversion() -> Fixture {
     let mut view = menu();
@@ -536,13 +599,19 @@ pub(super) const WORLD_FORM_STATES: &[State] = &[
         name: "world-create-unastar",
         size: SIZE,
         gui_scale: GUI_SCALE,
-        fixture: || {
-            let Fixture::Menu(mut view) = world_create(0) else {
-                unreachable!("world_create is a menu fixture")
-            };
-            view.local.create.backend = bridge::Backend::Unastar;
-            Fixture::Menu(view)
-        },
+        fixture: || world_create_unastar(0),
+    },
+    State {
+        name: "world-create-unastar-advanced",
+        size: [1280, 2048],
+        gui_scale: GUI_SCALE,
+        fixture: || world_create_unastar(1),
+    },
+    State {
+        name: "world-edit-unastar-cheats",
+        size: SIZE,
+        gui_scale: GUI_SCALE,
+        fixture: world_edit_unastar_cheats,
     },
     State {
         name: "world-create-advanced",

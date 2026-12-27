@@ -12,6 +12,7 @@ mod download;
 mod export;
 #[cfg(test)]
 mod export_tests;
+mod file_cache;
 mod import;
 mod junction;
 mod level_dat;
@@ -57,6 +58,7 @@ const BEDROCK_TARGET_JSON: &str = include_str!("../../../../assets/bedrock-targe
 struct ServerPin {
     server_version: String,
     bds_container_image: String,
+    bds_linux_sha256: String,
 }
 
 fn server_pin() -> &'static ServerPin {

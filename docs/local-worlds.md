@@ -27,19 +27,68 @@ See [Android](android.md) for the remaining device and lifecycle acceptance work
 
 ### Rust BDS (Experimental)
 
-Choose **Rust BDS (Experimental)** to play offline without Docker or BDS setup.
-Install a NetherNet build of Unastar that matches the client's protocol.
-If the binary is missing, the world stays saved and you can retry after installing it.
-Set `CINNABAR_UNASTAR_BIN` before starting Cinnabar or install `unastar` (`unastar.exe` on
-Windows) in `<user_data_root>/unastar/` or beside the core executable, in that order.
+Choose **Rust BDS (Experimental)** for a Docker-free world. Creating a world saves it and
+opens it. Opening either server requires Minecraft EULA consent. Rust BDS downloads run
+only on open, never during first-run setup. Cancel from the Worlds progress screen and
+reopen the save to retry.
+
+The launcher looks for `CINNABAR_UNASTAR_BIN`, then `unastar` (`unastar.exe` on Windows)
+in `<user_data_root>/unastar/`, then beside the core executable. An explicit path must exist.
+These local builds skip release checks. Otherwise, the launcher uses its managed release.
+The first open downloads the newest Unastar release on GitHub that matches the protocol,
+game version and host, or the bundled pin if a three-second check finds none.
+
+A managed release that already reached readiness, and is no older than the bundled pin,
+starts without waiting for the network. The launcher then checks for a newer one in the
+background, at most every 15 minutes per session, and stages it in
+`staged-protocol-<protocol>.json` for the next open, even after a restart. The next open
+tries a staged release once. If it fails, later opens use the previous release until
+another check stages it again.
+
+For updates and bundled pins, the launcher verifies the archive size and SHA-256, then
+checks the executable's protocol, game version, NetherNet, generators and runtime data
+support with `--capabilities`. It installs passing builds under
+`<user_data_root>/unastar/releases/<tag>-<sha256>/`. Only after the server signals
+readiness does the launcher record the newest build in `latest-protocol-<protocol>.json`.
+Failed updates leave the previous build available offline. No other backend opens the save.
+
+The launcher checks each binary's capabilities and the JAR's SHA-256 once per session, and
+again whenever the file changes. It tries to replace a damaged managed binary.
+Local builds reporting `runtime_data: true` also require the data. Older local builds can
+use cached files offline. The cache lives under `<user_data_root>/unastar/worldgen-data/`.
+The launcher verifies SHA-256 before installing each download. It passes these paths to Unastar.
+
+- `UNASTAR_BDS_DIR` and `UNASTAR_DATA_DIR` point to `bds/<version>-<sha256>/`. Only `behavior_packs/`
+  and `definitions/` are extracted from the Linux archive pinned in `assets/bedrock-target.json`.
+  If either tree is damaged, close the launcher, remove the entire `bds/<version>-<sha256>/`
+  directory and reopen the save.
+- `UNASTAR_JAVA_SERVER_JAR` points to `java/<version>-<sha256>/server.jar` from
+  `assets/java-worldgen-source.json`. The launcher never executes the JAR.
+  To replace a damaged JAR, close the launcher, remove that file and reopen the save.
+- `UNASTAR_CACHE_DIR` points to `<user_data_root>/unastar/cache/` for the server's startup cache.
+
+Loopback sessions negotiate Snappy framing with compression level and threshold both zero.
+Both peers send uncompressed batches. Local builds must accept compression level zero.
+
+To pin a release, copy the official `unastar-release-manifest.json` fields into
+`assets/unastar-source.json`, keeping `manifest_url` and `artifact_policy`. Each target
+pins its archive URL, size, SHA-256 and executable name. With empty targets, the first
+managed install needs a compatible release online.
+
+New and saved Rust BDS worlds offer game rules, cheats, simulation distance and **Generation
+threads** (0 lets the server choose). While playing, **Settings → Game** changes cheats and rules
+at once. With cheats on, the launcher makes the host an operator by name on each join, because an
+offline server trusts no XUID.
 
 Rust BDS stores terrain and player data under `unastar/` in the world's save folder.
 Older launchers skip Rust BDS saves. Keep the folder and reopen it with a version that supports Rust BDS.
 The old global setting is ignored. Any experimental data in an existing BDS folder stays
 there and is not migrated. World packs, multiplayer and `.mcworld` export require a Bedrock level.
 
-Both Rust BDS world types default to `super_flat`. For Infinite worlds, set
-`CINNABAR_UNASTAR_GENERATOR=bedrock` with a server built with `bedrock-worldgen`.
+New Infinite worlds use `bedrock` when `unastar --capabilities` lists it.
+Otherwise they use `super_flat`. Set `CINNABAR_UNASTAR_GENERATOR`
+before launch to override the Infinite default. Flat always uses `super_flat`, and
+existing worlds keep their saved generator.
 
 ### Saved Dragonfly worlds
 
@@ -144,7 +193,8 @@ Never bundled or committed. `bds/` beside the worlds dir holds `<version>/` buil
 - The build is `server_version` in `assets/bedrock-target.json`, fetched from its versioned official URL.
   Without it nothing is downloaded.
 - Only https `minecraft.net` / `minecraft-services.net` hosts (including redirects) are accepted; zips are
-  size-capped and unpacked with path-escape checks. Mojang publishes no hash, so the SHA-256 is provenance, not a pin.
+  size-capped and unpacked with path-escape checks. The runnable install records SHA-256 for provenance.
+  Rust BDS checks a separate digest pin for the Linux data archive.
 - The EULA gate: opening a BDS world fails with `EulaRequired` until the user accepts the EULA; nothing is
   downloaded before then. Status carries `setup` (state, bytes, runtime, reason, `eula_accepted`).
 - Container runtime: the launcher downloads the Linux build on the host (with byte progress) and mounts it as
